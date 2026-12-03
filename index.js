@@ -41,6 +41,9 @@ class Speaker extends Writable {
     // flipped after close() is called, no write() calls allowed after
     this._closed = false
 
+    // promise of the native write() call that is in flight, if any
+    this._writing = null
+
     // set PCM format
     this._format(opts)
 
@@ -196,7 +199,9 @@ class Speaker extends Writable {
         left = null
       }
       debug('writing %o byte chunk', b.length)
-      binding.write(handle, b).then(onwrite, onerror)
+      // close() has to wait for this, see there
+      this._writing = binding.write(handle, b)
+      this._writing.then(onwrite, onerror)
     }
 
     const onerror = (e) => {
@@ -274,21 +279,28 @@ class Speaker extends Writable {
     this._closed = true
 
     if (this.audio_handle) {
-      if (flush !== false) {
-        // TODO: async most likely…
-        debug('invoking flush() native binding')
-        binding.flush(this.audio_handle)
-      }
+      const handle = this.audio_handle
+      this.audio_handle = null
 
-      debug('invoking close() native binding')
-      binding.close(this.audio_handle).catch((e) => {
+      // The backends are not thread safe: a write() that is still running in
+      // the thread pool has to finish before flush() and close() touch the
+      // device, or they deadlock/corrupt each other's state.
+      const writing = this._writing || Promise.resolve()
+      writing.catch(() => {}).then(() => {
+        if (flush !== false) {
+          debug('invoking flush() native binding')
+          binding.flush(handle)
+        }
+
+        debug('invoking close() native binding')
+        return binding.close(handle)
+      }).catch((e) => {
         this.emit('error', e)
       }).then(() => {
         debug('close() native binding resolved')
         this.emit('close')
       })
-      
-      this.audio_handle = null
+
       return // close will be emitted in the promise callback
     } else {
       debug('not invoking flush() or close() bindings since no `audio_handle`')

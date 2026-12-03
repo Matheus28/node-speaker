@@ -22,6 +22,10 @@ typedef struct {
   size_t written;
   unsigned char* buffer;
 
+  /* Keep the handle (which owns `ao`) and the buffer alive while the work runs */
+  napi_ref handle_ref;
+  napi_ref buffer_ref;
+
   napi_deferred deferred;
   napi_async_work work;
 } WriteData;
@@ -29,6 +33,11 @@ typedef struct {
 typedef struct {
   audio_output_t *ao;
   char *device;
+  int result;
+
+  /* Keep the handle (which owns `ao`) alive while the work runs */
+  napi_ref handle_ref;
+
   napi_deferred deferred;
   napi_async_work work;
 } CloseData;
@@ -104,6 +113,8 @@ void write_complete(napi_env env, napi_status status, void* _data) {
   assert(napi_create_uint32(env, data->written, &written) == napi_ok);
   assert(napi_resolve_deferred(env, data->deferred, written) == napi_ok);
   assert(napi_delete_async_work(env, data->work) == napi_ok);
+  assert(napi_delete_reference(env, data->handle_ref) == napi_ok);
+  assert(napi_delete_reference(env, data->buffer_ref) == napi_ok);
 
   free(_data);
 }
@@ -120,6 +131,8 @@ napi_value speaker_write(napi_env env, napi_callback_info info) {
   data->ao = &speaker->ao;
   data->written = 0;
   assert(napi_get_typedarray_info(env, args[1], NULL, &data->length, (void **) &data->buffer, NULL, NULL) == napi_ok);
+  assert(napi_create_reference(env, args[0], 1, &data->handle_ref) == napi_ok);
+  assert(napi_create_reference(env, args[1], 1, &data->buffer_ref) == napi_ok);
 
   napi_value promise;
   assert(napi_create_promise(env, &data->deferred, &promise) == napi_ok);
@@ -149,35 +162,35 @@ napi_value speaker_flush(napi_env env, napi_callback_info info) {
 }
 
 void close_execute(napi_env env, void* _data) {
+  /* Runs in the thread pool: no N-API calls allowed in here */
   CloseData* data = _data;
 
-  int r = data->ao->close(data->ao);
+  data->result = data->ao->close(data->ao);
 
-  if (r != 0) {
-    napi_throw_error(env, "ERR_CLOSE", "Failed to initialize output device");
-    goto cleanup;
+  if (data->result == 0 && data->ao->deinit) {
+    data->result = data->ao->deinit(data->ao);
   }
 
-  if (data->ao->deinit) {
-    int r = data->ao->deinit(data->ao);
-
-    if (r != 0) {
-      napi_throw_error(env, "ERR_CLOSE", "Failed to initialize output device");
-      goto cleanup;
-    }
-  }
-
-cleanup:
   free(data->device);
 }
 
 void close_complete(napi_env env, napi_status status, void* _data) {
   CloseData* data = _data;
 
-  napi_value undefined;
-  assert(napi_get_undefined(env, &undefined) == napi_ok);
-  assert(napi_resolve_deferred(env, data->deferred, undefined) == napi_ok);
+  if (data->result != 0) {
+    napi_value code, message, error;
+    assert(napi_create_string_utf8(env, "ERR_CLOSE", NAPI_AUTO_LENGTH, &code) == napi_ok);
+    assert(napi_create_string_utf8(env, "Failed to close output device", NAPI_AUTO_LENGTH, &message) == napi_ok);
+    assert(napi_create_error(env, code, message, &error) == napi_ok);
+    assert(napi_reject_deferred(env, data->deferred, error) == napi_ok);
+  } else {
+    napi_value undefined;
+    assert(napi_get_undefined(env, &undefined) == napi_ok);
+    assert(napi_resolve_deferred(env, data->deferred, undefined) == napi_ok);
+  }
+
   assert(napi_delete_async_work(env, data->work) == napi_ok);
+  assert(napi_delete_reference(env, data->handle_ref) == napi_ok);
 
   free(_data);
 }
@@ -192,7 +205,11 @@ napi_value speaker_close(napi_env env, napi_callback_info info) {
   
   CloseData* data = malloc(sizeof(CloseData));
   data->ao = &speaker->ao;
+  data->result = 0;
+  /* close_execute() frees the device name once the backend is done with it */
   data->device = speaker->device;
+  speaker->device = NULL;
+  assert(napi_create_reference(env, args[0], 1, &data->handle_ref) == napi_ok);
   
   napi_value promise;
   assert(napi_create_promise(env, &data->deferred, &promise) == napi_ok);
