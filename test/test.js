@@ -90,18 +90,35 @@ describe('Speaker', function () {
     s.end(Buffer.alloc(0))
   })
 
-  it('should only emit one "close" event', function (done) {
+  it('should not emit a "close" event when the backend is closed', function (done) {
     const s = new Speaker()
     let count = 0
     s.on('close', function () {
       count++
     })
-    assert.strictEqual(0, count)
+    s.write(Buffer.alloc(0))
     s.close()
-    assert.strictEqual(1, count)
     s.close()
-    assert.strictEqual(1, count)
-    done()
+    setTimeout(function () {
+      assert.strictEqual(0, count)
+      done()
+    }, 50)
+  })
+
+  it('should only emit one "close" event after end()', function (done) {
+    const s = new Speaker()
+    let count = 0
+    s.on('close', function () {
+      count++
+    })
+    s.on('finish', function () {
+      // the backend closing must not emit a "close" on top of the stream's
+      setTimeout(function () {
+        assert.strictEqual(1, count)
+        done()
+      }, 50)
+    })
+    s.end(Buffer.alloc(0))
   })
 
   // The source resumes on "drain", but only on the next tick. Stopping the

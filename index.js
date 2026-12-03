@@ -327,19 +327,14 @@ class Speaker extends Writable {
 
         debug('invoking close() native binding')
         return binding.close(handle)
-      }).catch((e) => {
-        this.emit('error', e)
       }).then(() => {
         debug('close() native binding resolved')
-        this.emit('close')
+      }, (e) => {
+        this.emit('error', e)
       })
-
-      return // close will be emitted in the promise callback
     } else {
       debug('not invoking flush() or close() bindings since no `audio_handle`')
     }
-
-    this.emit('close')
   }
 }
 

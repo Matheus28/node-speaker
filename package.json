@@ -1,6 +1,6 @@
 {
   "name": "@m28/speaker",
-  "version": "0.5.8",
+  "version": "0.5.9",
   "license": "(MIT AND LGPL-2.1-only)",
   "description": "Output PCM audio data to the speakers",
   "author": "Nathan Rajlich <nathan@tootallnate.net> (http://tootallnate.net)",

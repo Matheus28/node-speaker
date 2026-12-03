@@ -74,8 +74,9 @@ has been flushed to the speakers.
 
 #### "close" event
 
-Fired after the "flush" event, after the backend `close()` call has completed.
-This speaker instance is essentially finished after this point.
+The regular stream "close" event, fired once after the speaker instance has had
+`end()` called and everything written to it has been handed to the backend. It
+doesn't wait for the backend `close()` call, which completes on its own later.
 
 ## Audio Backend Selection
 
