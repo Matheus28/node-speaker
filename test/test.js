@@ -8,10 +8,20 @@
 
 const os = require('os')
 const assert = require('assert')
+const { Readable } = require('stream')
 const Speaker = require('../')
 
 const endianness = os.endianness()
 const opposite = endianness === 'LE' ? 'BE' : 'LE'
+
+// a stream of silence that never ends
+function flowing () {
+  return new Readable({
+    read () {
+      this.push(Buffer.alloc(4096))
+    }
+  })
+}
 
 describe('exports', function () {
   it('should export a Function', function () {
@@ -92,6 +102,39 @@ describe('Speaker', function () {
     s.close()
     assert.strictEqual(1, count)
     done()
+  })
+
+  // The source resumes on "drain", but only on the next tick. Stopping the
+  // speaker in between used to let that resume write past the end.
+  function stopWhileSourceResumes (stop, done) {
+    const s = new Speaker()
+    s.once('error', done)
+    s.once('close', function () {
+      // give the source a chance to write after the end
+      setTimeout(function () {
+        s.removeListener('error', done)
+        done()
+      }, 50)
+    })
+    flowing().pipe(s)
+    s.once('drain', function () {
+      Promise.resolve().then(function () {
+        stop(s)
+      })
+    })
+  }
+
+  it('should detach a piped stream that is still flowing on close()', function (done) {
+    stopWhileSourceResumes(function (s) {
+      s.close(false)
+      s.end()
+    }, done)
+  })
+
+  it('should detach a piped stream that is still flowing on end()', function (done) {
+    stopWhileSourceResumes(function (s) {
+      s.end()
+    }, done)
   })
 
   it('should accept a device option', function (done) {

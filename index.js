@@ -44,6 +44,9 @@ class Speaker extends Writable {
     // promise of the native write() call that is in flight, if any
     this._writing = null
 
+    // the streams currently pipe()d into this one
+    this._sources = new Set()
+
     // set PCM format
     this._format(opts)
 
@@ -234,6 +237,7 @@ class Speaker extends Writable {
 
   _pipe (source) {
     debug('_pipe()')
+    this._sources.add(source)
     this._format(source)
     source.once('format', this._format)
   }
@@ -248,7 +252,35 @@ class Speaker extends Writable {
 
   _unpipe (source) {
     debug('_unpipe()')
+    this._sources.delete(source)
     source.removeListener('format', this._format)
+  }
+
+  /**
+   * Detaches every stream that is pipe()d into this one. Once the speaker is
+   * ended or closed it can't take any more data, but a source that is still
+   * flowing would keep writing to it, which is a "write after end" error.
+   *
+   * @api private
+   */
+
+  _unpipeSources () {
+    for (const source of Array.from(this._sources)) {
+      debug('unpiping source')
+      source.unpipe(this)
+    }
+  }
+
+  /**
+   * Ends the stream. Whatever is still pipe()d into the speaker is detached
+   * first, since nothing can be written past this point.
+   *
+   * @api public
+   */
+
+  end (...args) {
+    this._unpipeSources()
+    return super.end(...args)
   }
 
   /**
@@ -277,6 +309,7 @@ class Speaker extends Writable {
     debug('close(%o)', flush)
     if (this._closed) return debug('already closed...')
     this._closed = true
+    this._unpipeSources()
 
     if (this.audio_handle) {
       const handle = this.audio_handle
