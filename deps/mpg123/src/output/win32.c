@@ -60,13 +60,13 @@ static int open_win32(struct audio_output_struct *ao)
     dev_id = WAVE_MAPPER;    /* probably does the same thing */
     if (ao->device) {
         /* Find device id of device with the same name as ao->device */
-        /* Device names from waveOutGetDevCaps are limited to 32  */ 
-        /* characters, so truncate ao->device for comparison */ 
-        ao->device[31] = '\0';
+        /* Device names from waveOutGetDevCaps are limited to MAXPNAMELEN - 1 */
+        /* characters, so only that much of ao->device is compared. The */
+        /* string itself must not be cut: it can be shorter than that. */
         for (UINT i = 0; i < waveOutGetNumDevs(); ++i) {
             WAVEOUTCAPS caps;
             waveOutGetDevCaps(i, &caps, sizeof(WAVEOUTCAPS));
-            if (!strcmp(ao->device, caps.szPname)) {
+            if (!strncmp(ao->device, caps.szPname, MAXPNAMELEN - 1)) {
                 dev_id = i;
                 break;
             }
